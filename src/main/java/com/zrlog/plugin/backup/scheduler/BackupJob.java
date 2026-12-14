@@ -8,6 +8,7 @@ import com.zrlog.plugin.backup.model.WebsiteKeyRequest;
 import com.zrlog.plugin.backup.scheduler.handle.BackupExecution;
 import com.zrlog.plugin.backup.service.BackupProtectionRepository;
 import com.zrlog.plugin.backup.service.RestoreDrillService;
+import com.zrlog.plugin.backup.service.SqliteBackup;
 import com.zrlog.plugin.backup.util.AESCrypto;
 import com.zrlog.plugin.common.IOUtil;
 import com.zrlog.plugin.common.LoggerUtil;
@@ -53,6 +54,12 @@ public class BackupJob implements Runnable {
         try (FileInputStream fileInputStream = new FileInputStream(responseSync.getDbProperties())) {
             Properties properties = new Properties();
             properties.load(fileInputStream);
+            String jdbcUrl = properties.getProperty("jdbcUrl", "");
+            if (jdbcUrl.startsWith("jdbc:sqlite:")) {
+                BackupResultVO saved = SqliteBackup.create(jdbcUrl, new File(backupFilePath).toPath(), backupPassword);
+                clearFile(backupFilePath, saved.getFile());
+                return saved;
+            }
             URI uri = new URI(properties.getProperty("jdbcUrl").replace("jdbc:", ""));
             String dbName = uri.getPath().replace("/", "");
             BackupExecution backupExecution = new BackupExecution();
@@ -66,7 +73,7 @@ public class BackupJob implements Runnable {
             File[] subFiles = dbFile.getParentFile().listFiles();
             if (Objects.nonNull(subFiles)) {
                 for (File file : subFiles) {
-                    if (!isSqlFile(file)) {
+                    if (!isSqlFile(file) || SqliteBackup.matches(file)) {
                         continue;
                     }
                     if (isSqlEncryptedFile(file)) {
@@ -88,12 +95,10 @@ public class BackupJob implements Runnable {
             }
             //to final file
             Files.move(dumpFile.toPath(), dbFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            clearFile(backupFilePath, dbFile);
             return new BackupResultVO(dbFile, true, dbName);
         } catch (IOException e) {
             throw new RuntimeException(e);
-        } finally {
-            //do clear files
-            clearFile(backupFilePath);
         }
     }
 
@@ -117,14 +122,14 @@ public class BackupJob implements Runnable {
     }
 
     public static boolean isSqlFile(File file) {
-        return file.getName().endsWith(".sql") || isSqlEncryptedFile(file);
+        return file.getName().endsWith(".sql") || isSqlEncryptedFile(file) || SqliteBackup.matches(file);
     }
 
     public static boolean isSqlEncryptedFile(File file) {
         return file.getName().endsWith(".sql.encrypted");
     }
 
-    private void clearFile(String backupPath) {
+    private void clearFile(String backupPath, File saved) {
         if (Objects.isNull(backupPath)) {
             return;
         }
@@ -137,14 +142,17 @@ public class BackupJob implements Runnable {
             return;
         }
         List<File> fileList = new ArrayList<>();
+        boolean sqlite = SqliteBackup.matches(saved);
         for (File file : files) {
-            if (isSqlFile(file)) {
+            if (file.isFile() && !Files.isSymbolicLink(file.toPath()) && !file.equals(saved)
+                    && isSqlFile(file) && sqlite == SqliteBackup.matches(file)) {
                 fileList.add(file);
             }
         }
-        if (fileList.size() > Application.maxBackupSqlFileCount) {
+        int keepPrevious = Application.maxBackupSqlFileCount - 1;
+        if (fileList.size() > keepPrevious) {
             fileList.sort(Comparator.comparingLong(File::lastModified));
-            List<File> needRemoveFileList = fileList.subList(0, fileList.size() - Application.maxBackupSqlFileCount);
+            List<File> needRemoveFileList = fileList.subList(0, fileList.size() - keepPrevious);
             for (File file : needRemoveFileList) {
                 file.delete();
             }

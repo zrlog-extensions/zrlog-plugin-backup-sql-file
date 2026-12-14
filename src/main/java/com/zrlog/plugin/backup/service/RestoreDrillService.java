@@ -65,10 +65,11 @@ public class RestoreDrillService {
                     ActionType.GET_WEBSITE,
                     BackupConfigValues.class
             );
-            backupFile = latestBackup(resolveBackupPath(config));
+            Properties properties = databaseProperties(session);
+            boolean sqlite = properties.getProperty("jdbcUrl", "").startsWith("jdbc:sqlite:");
+            backupFile = latestBackup(resolveBackupPath(config), sqlite);
             result.setFileName(backupFile.getName());
             result.setFileSha256(sha256(backupFile));
-            Properties properties = databaseProperties(session);
             restoreAndVerify(backupFile, config == null ? null : config.getBackupPassword(), properties, result);
             result.setSuccess(true);
             result.setMessage("Restore drill completed successfully");
@@ -101,9 +102,9 @@ public class RestoreDrillService {
         return config.getBackupFilePath();
     }
 
-    private File latestBackup(String backupPath) {
+    private File latestBackup(String backupPath, boolean sqlite) {
         File[] files = new File(backupPath).listFiles(
-                file -> file.isFile() && BackupJob.isSqlFile(file)
+                file -> file.isFile() && BackupJob.isSqlFile(file) && sqlite == SqliteBackup.matches(file)
         );
         if (files == null || files.length == 0) {
             throw new IllegalStateException("No database backup is available for restore verification");
@@ -132,6 +133,10 @@ public class RestoreDrillService {
                           Properties properties,
                           RestoreDrillResult result) throws Exception {
         String jdbcUrl = Objects.requireNonNull(properties.getProperty("jdbcUrl"), "jdbcUrl is required");
+        if (jdbcUrl.startsWith("jdbc:sqlite:")) {
+            SqliteBackup.drill(backupFile.toPath(), backupPassword, result);
+            return;
+        }
         String user = Objects.requireNonNull(properties.getProperty("user"), "database user is required");
         String password = properties.getProperty("password", "");
         long now = System.currentTimeMillis();
@@ -304,8 +309,12 @@ public class RestoreDrillService {
                 digest.update(buffer, 0, length);
             }
         }
+        return hex(digest.digest());
+    }
+
+    static String hex(byte[] bytes) {
         StringBuilder result = new StringBuilder();
-        for (byte value : digest.digest()) {
+        for (byte value : bytes) {
             result.append(String.format("%02x", value & 0xff));
         }
         return result.toString();

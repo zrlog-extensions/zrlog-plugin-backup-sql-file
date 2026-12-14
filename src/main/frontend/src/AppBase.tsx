@@ -218,12 +218,12 @@ const AppBase: React.FC<AppBaseProps> = ({ data, setResponse }) => {
     }
   };
 
-  // Export immediate SQL dump
+  // Export an unencrypted database copy
   const handleExportSql = () => {
     window.location.href = "exportSqlFile";
   };
 
-  // Download a saved SQL file
+  // Download a saved backup
   const downloadBackupFile = (fileName: string) => {
     window.location.href = `downfile?file=${encodeURIComponent(fileName)}`;
   };
@@ -241,15 +241,18 @@ const AppBase: React.FC<AppBaseProps> = ({ data, setResponse }) => {
       title: "备份文件名",
       dataIndex: "fileName",
       key: "fileName",
-      render: (text: string) => (
-        <Button 
-          type="link" 
-          icon={<DownloadIcon />}
-          style={{ padding: 0, height: "auto" }}
-          onClick={() => downloadBackupFile(text)}
-        >
-          {text}
-        </Button>
+      render: (text: string, record: FileRecord) => (
+        <div>
+          <Button
+            type="link"
+            icon={<DownloadIcon />}
+            style={{ padding: 0, height: "auto", maxWidth: "100%", whiteSpace: "normal", textAlign: "left" }}
+            onClick={() => downloadBackupFile(text)}
+          >
+            <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{text}</span>
+          </Button>
+          {isPhone && <Text type="secondary" style={{ display: "block" }}>{record.lastModified} · {record.size}</Text>}
+        </div>
       )
     },
     {
@@ -356,7 +359,7 @@ const AppBase: React.FC<AppBaseProps> = ({ data, setResponse }) => {
             </Title>
           </Flex>
           <Text type="secondary" style={{ marginTop: 6, display: "block", fontSize: 14 }}>
-            备份 MySQL 数据库，支持手动执行、定时调度和本地保留
+            MySQL 与 SQLite 数据库备份
           </Text>
         </div>
         <Space wrap style={{ width: isPhone ? "100%" : undefined }}>
@@ -376,7 +379,7 @@ const AppBase: React.FC<AppBaseProps> = ({ data, setResponse }) => {
             立即备份
           </Button>
           <Button type="primary" icon={<DownloadIcon/>} onClick={handleExportSql} style={isPhone ? {flex: 1} : undefined}>
-            导出SQL文件
+            导出未加密副本
           </Button>
         </Space>
       </Flex>
@@ -424,7 +427,7 @@ const AppBase: React.FC<AppBaseProps> = ({ data, setResponse }) => {
           >
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>已归档文件数</Typography.Text>
             <div style={{ fontSize: 20, fontWeight: 600, marginTop: 4 }}>
-              {data.files.length} 个 SQL 文件
+              {data.files.length} 个备份文件
             </div>
           </Card>
         </Col>
@@ -489,10 +492,11 @@ const AppBase: React.FC<AppBaseProps> = ({ data, setResponse }) => {
               <Table 
                 rowKey="fileName"
                 size={isPhone ? "small" : "middle"}
-                columns={fileColumns} 
+                columns={isPhone ? fileColumns.filter(column => column.key === "fileName") : fileColumns}
                 dataSource={data.files} 
                 loading={loading}
-                scroll={{ x: 800 }}
+                tableLayout="fixed"
+                scroll={isPhone ? undefined : { x: 800 }}
                 pagination={{ pageSize: 10, showSizeChanger: true }}
                 locale={{ emptyText: "暂无备份文件，可点击“立即备份”生成文件" }}
               />
@@ -576,7 +580,7 @@ const AppBase: React.FC<AppBaseProps> = ({ data, setResponse }) => {
             <Form.Item
               name="backupPassword"
               label="备份文件加密密码"
-              tooltip="输入后，生成的 .sql 文件会经过 AES 对称加密，留空则保存为明文 SQL 文件"
+              tooltip="设置密码后，手动和定时备份将使用 AES 加密。直接导出的副本不加密。"
             >
               <Input.Password placeholder="留空则不进行文件对称加密" />
             </Form.Item>
